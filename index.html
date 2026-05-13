@@ -1,0 +1,750 @@
+<!DOCTYPE html>
+
+<html class="dark" dir="rtl" lang="he"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>SafePlay Hub | HBC Production</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries">
+        const SHEET_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTbgGwia5ewUlxVesWdTdPiFNpUkPceF0RAopQ2TxecoibxFgjPPWf8Ldx3LO6bvOf8kNgDN0ZUENyI/pub?output=csv';
+        
+        let state = {
+            allItems: [],
+            filteredItems: [],
+            filters: {
+                search: '',
+                topic: 'הכל'
+            },
+            topics: ['הכל']
+        };
+
+        const COLUMN_MAP = {
+            'נושא': 'topic',
+            'שם המתודה': 'name',
+            'מטרה': 'goal',
+            'הנחיות הפעלה למדריך': 'instructions',
+            'קישור': 'url'
+        };
+
+        // --- Auth Logic ---
+        function handleLogin() {
+            const pwdInput = document.getElementById('password-input');
+            const errorMsg = document.getElementById('login-error');
+            const val = pwdInput.value.trim().toUpperCase();
+
+            if (val === 'HBC2026') {
+                document.getElementById('login-screen').classList.add('hidden-screen');
+                document.getElementById('main-app').classList.remove('hidden-screen');
+                fetchData();
+            } else {
+                errorMsg.classList.remove('hidden');
+                pwdInput.classList.add('border-error');
+                pwdInput.classList.add('bg-error/5');
+                pwdInput.value = '';
+            }
+        }
+
+        document.getElementById('password-input').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') handleLogin();
+        });
+
+        // --- Data Handling ---
+        async function fetchData() {
+            const grid = document.getElementById('gallery-grid');
+            grid.innerHTML = `
+                <div class="col-span-full py-24 flex flex-col items-center justify-center opacity-40">
+<div class="animate-spin rounded-full h-10 w-10 border-t-2 border-primary mb-4"></div>
+<p class="font-medium">מתחבר למאגר הנתונים...</p>
+</div>
+            `;
+
+            if (window.location.protocol === 'file:') {
+                grid.innerHTML = `
+                    <div class="col-span-full py-20 text-center text-error max-w-lg mx-auto">
+<span class="material-symbols-outlined text-6xl mb-4">warning</span>
+<p class="font-bold text-xl mb-4">שגיאת אבטחה (Local File)</p>
+<p class="text-on-surface-variant leading-relaxed">
+                            דפדפנים חוסמים גישה לנתונים כשפותחים קובץ ישירות מהמחשב. כדי שהחיבור לטבלה יעבוד, יש להעלות את הקובץ לשרת (כמו Netlify) או להריץ אותו דרך שרת מקומי (Local Server).
+                        </p>
+<button class="mt-8 px-6 py-2 bg-white/5 border border-white/10 rounded-xl hover:bg-white/10 transition-colors font-bold text-on-surface" onclick="fetchData()">
+                            נסה שוב
+                        </button>
+</div>
+                `;
+                return;
+            }
+
+            try {
+                const res = await fetch(SHEET_CSV_URL, { cache: "no-store" });
+                const csvText = await res.text();
+                parseData(csvText);
+            } catch (err) {
+                console.error('Error fetching data:', err);
+                grid.innerHTML = `
+                    <div class="col-span-full py-20 text-center text-error">
+<span class="material-symbols-outlined text-6xl mb-4">cloud_off</span>
+<p class="font-bold text-xl">שגיאה בטעינת הנתונים</p>
+<p class="mt-2 text-on-surface-variant">אנא וודא שהגיליון מפורסם כ-CSV ונסה שוב.</p>
+<button class="mt-8 px-6 py-2 bg-white/5 border border-white/10 rounded-xl hover:bg-white/10 transition-colors font-bold text-on-surface" onclick="fetchData()">
+                            נסה שוב
+                        </button>
+</div>
+                `;
+            }
+        }
+
+        function parseData(csv) {
+            const lines = csv.split('\n').filter(l => l.trim());
+            const headers = parseCSVLine(lines[0]);
+            
+            const items = lines.slice(1).map(line => {
+                const values = parseCSVLine(line);
+                const item = {};
+                headers.forEach((header, i) => {
+                    const key = COLUMN_MAP[header] || header;
+                    item[key] = values[i];
+                });
+                return item;
+            });
+
+            state.allItems = items;
+            state.topics = ['הכל', ...new Set(items.map(i => i.topic))].filter(Boolean);
+            
+            renderFilters();
+            applyFilters();
+        }
+
+        function parseCSVLine(line) {
+            const result = [];
+            let current = '';
+            let inQuotes = false;
+            for (let i = 0; i < line.length; i++) {
+                const char = line[i];
+                if (char === '"') {
+                    inQuotes = !inQuotes;
+                } else if (char === ',' && !inQuotes) {
+                    result.push(current.trim());
+                    current = '';
+                } else {
+                    current += char;
+                }
+            }
+            result.push(current.trim());
+            return result;
+        }
+
+        function applyFilters() {
+            const { search, topic } = state.filters;
+            state.filteredItems = state.allItems.filter(item => {
+                const matchesSearch = !search || 
+                    (item.name && item.name.toLowerCase().includes(search.toLowerCase())) ||
+                    (item.goal && item.goal.toLowerCase().includes(search.toLowerCase()));
+                const matchesTopic = topic === 'הכל' || item.topic === topic;
+                return matchesSearch && matchesTopic;
+            });
+            renderGallery();
+        }
+
+        function updateFilter(key, value) {
+            state.filters[key] = value;
+            renderFilters();
+            applyFilters();
+        }
+
+        function renderFilters() {
+            const container = document.getElementById('topic-filters');
+            container.innerHTML = state.topics.map(t => `
+                <button class="px-5 py-2 rounded-full text-xs font-bold transition-all ${state.filters.topic === t ? 'chip-active' : 'chip-inactive'}" onclick="updateFilter('topic', '${t}')">
+                    ${t}
+                </button>
+            `).join('');
+        }
+
+        function renderGallery() {
+            const grid = document.getElementById('gallery-grid');
+            if (state.filteredItems.length === 0) {
+                grid.innerHTML = `
+                    <div class="col-span-full py-32 text-center opacity-40">
+<span class="material-symbols-outlined text-6xl mb-4">search_off</span>
+<p class="font-bold text-xl">לא נמצאו מתודות תואמות</p>
+</div>
+                `;
+                return;
+            }
+
+            grid.innerHTML = state.filteredItems.map((item, idx) => `
+                <div class="glass-card glass-card-hover rounded-3xl overflow-hidden flex flex-col group animate-fade-in" style="animation-delay: ${idx * 30}ms">
+<div class="h-44 relative overflow-hidden bg-surface-variant">
+<img class="w-full h-full object-cover group-hover:scale-110 transition-transform duration-1000 opacity-60" src="https://images.unsplash.com/photo-1581094288338-2314dddb7ecb?auto=format&amp;fit=crop&amp;q=80&amp;w=400&amp;sig=${idx}"/>
+<div class="absolute top-4 left-4">
+<span class="px-3 py-1 rounded-lg bg-black/60 backdrop-blur-md border border-white/10 text-[10px] font-bold text-primary uppercase tracking-widest">
+                                ${item.topic || 'כללי'}
+                            </span>
+</div>
+</div>
+<div class="p-6 flex-grow flex flex-col">
+<h3 class="font-headline font-bold text-xl mb-3 text-on-surface line-clamp-1 group-hover:text-primary transition-colors">${item.name || 'מתודה ללא שם'}</h3>
+<p class="text-on-surface-variant text-sm line-clamp-2 leading-relaxed mb-6">
+                            ${item.goal || 'מתודת הדרכה מקצועית לבטיחות מתקדמת באתרי עבודה ותעשייה.'}
+                        </p>
+<div class="mt-auto pt-4 flex items-center justify-between gap-4">
+<button class="text-primary font-bold text-sm flex items-center gap-1 hover:gap-2 transition-all" onclick="openDrawer(${idx})">
+<span>פרטים</span>
+<span class="material-symbols-outlined text-sm">arrow_back</span>
+</button>
+<a class="flex-grow flex items-center justify-center gap-2 py-2 px-4 rounded-xl bg-primary/10 text-primary hover:bg-primary hover:text-on-primary transition-all font-bold text-sm" href="${item.url || '#'}" target="_blank">
+<span class="material-symbols-outlined text-sm">play_arrow</span>
+<span>הפעלה</span>
+</a>
+</div>
+</div>
+</div>
+            `).join('');
+        }
+
+        // --- Drawer Logic ---
+        function openDrawer(index) {
+            const item = state.filteredItems[index];
+            if (!item) return;
+
+            document.getElementById('drawer-title').textContent = item.name;
+            document.getElementById('drawer-description').textContent = item.goal || 'אין תיאור זמין למתודה זו.';
+            document.getElementById('drawer-instructions').textContent = item.instructions || 'יש לפעול על פי ההנחיות המופיעות במסך ההפעלה.';
+            
+            const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(item.url || 'https://hb-c.co.il')}`;
+            document.getElementById('drawer-qr').src = qrUrl;
+            
+            const playBtn = document.getElementById('drawer-play-btn');
+            playBtn.href = item.url || '#';
+            
+            const overlay = document.getElementById('details-overlay');
+            const drawer = document.getElementById('details-drawer');
+            const bg = document.getElementById('overlay-bg');
+            
+            overlay.classList.remove('pointer-events-none');
+            bg.classList.add('opacity-100');
+            bg.classList.add('pointer-events-auto');
+            drawer.classList.remove('drawer-closed');
+            drawer.classList.add('drawer-open');
+            document.body.style.overflow = 'hidden';
+        }
+
+        function closeDrawer() {
+            const overlay = document.getElementById('details-overlay');
+            const drawer = document.getElementById('details-drawer');
+            const bg = document.getElementById('overlay-bg');
+            
+            drawer.classList.add('drawer-closed');
+            drawer.classList.remove('drawer-open');
+            bg.classList.remove('opacity-100');
+            bg.classList.remove('pointer-events-auto');
+            
+            setTimeout(() => {
+                overlay.classList.add('pointer-events-none');
+                document.body.style.overflow = '';
+            }, 300);
+        }
+
+        // --- Search Event ---
+        document.getElementById('search-input').addEventListener('input', (e) => {
+            state.filters.search = e.target.value;
+            applyFilters();
+        });
+    </script>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;700;800&amp;family=Heebo:wght@300;400;500;700;800&amp;family=Atkinson+Hyperlegible+Next:wght@400;600&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    "colors": {
+                        "primary": "#eeb0ff",
+                        "on-primary": "#52076b",
+                        "primary-container": "#702c88",
+                        "on-primary-container": "#e9a0ff",
+                        "secondary": "#a7c8ff",
+                        "secondary-container": "#134986",
+                        "on-secondary-container": "#8fbafe",
+                        "background": "#171218",
+                        "surface": "#171218",
+                        "surface-variant": "#393339",
+                        "on-surface": "#eadfe8",
+                        "on-surface-variant": "#d1c2d1",
+                        "outline": "#9a8d9a",
+                        "outline-variant": "#4e434f",
+                        "error": "#ffb4ab"
+                    },
+                    "fontFamily": {
+                        "sans": ["Heebo", "sans-serif"],
+                        "headline": ["Montserrat", "Heebo", "sans-serif"],
+                        "body": ["Atkinson Hyperlegible Next", "Heebo", "sans-serif"]
+                    }
+                }
+            }
+        }
+    </script>
+<style>body {
+    background-color: #0b080b;
+    color: #eadfe8;
+    font-family: "Heebo", sans-serif;
+    overflow-x: hidden
+    }
+.glass-card {
+    background: rgba(255, 255, 255, 0.03);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.08)
+    }
+.glass-card-hover:hover {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(238, 176, 255, 0.3);
+    transform: translatey(-4px)
+    }
+.primary-gradient {
+    background: linear-gradient(135deg, #702c88 0%, #134986 100%)
+    }
+.glow-button {
+    transition: all 0.3s ease;
+    box-shadow: 0 0 15px rgba(238, 176, 255, 0)
+    }
+.glow-button:hover {
+    box-shadow: 0 0 20px rgba(238, 176, 255, 0.3);
+    filter: brightness(1.1)
+    }
+.bg-industrial {
+    background-image: linear-gradient(rgba(11, 8, 11, 0.92), rgba(11, 8, 11, 0.85)), url(https://lh3.googleusercontent.com/aida-public/AB6AXuCnE4AsJh3cvG7ZaB3SU68I_7AZqTYyx_oHPPl3EQQjxAXmmYUhhHPmeZwaEvZA03dlaJqM7haxhY0CsOq-SXeejiuETHOqafNLifmmTwKhuE8FEPmyL2KI6WYV3KRVOP6UKsfnLgiIC27_kDRZwI6rJyqIsZROVLZoZAj-qeZ-XwqO_dOXL1ISBEK1A6VE1cWrjixK6oz6JoDJNpV-o_gpM9GyRNvgpP-RUO7KZfku2aWenK7cRw2QmJ7bIGcIzpDxfQc8mqPhufA);
+    background-size: cover;
+    background-position: center;
+    background-attachment: fixed
+    }
+.chip-active {
+    background: #eeb0ff;
+    color: #330045;
+    font-weight: 700
+    }
+.chip-inactive {
+    background: rgba(255, 255, 255, 0.05);
+    color: #d1c2d1;
+    border: 1px solid rgba(255, 255, 255, 0.1)
+    }
+.hidden-screen {
+    display: none !important
+    }
+#details-drawer {
+    transition: transform 0.4s cubic-bezier(0.4, 0, 0.2, 1)
+    }
+.drawer-closed {
+    transform: translatex(100%)
+    }
+.drawer-open {
+    transform: translatex(0)
+    }
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+        } to {
+        opacity: 1;
+        transform: translateY(0);
+        }
+    }
+.animate-fade-in {
+    animation: fadeIn 0.4s ease forwards
+    }</style>
+</head>
+<body class="min-h-screen bg-industrial font-sans">
+<!-- Login Screen -->
+<section class="flex flex-col items-center justify-center min-h-screen px-6 relative z-10" id="login-screen">
+<div class="glass-card p-8 md:p-12 rounded-3xl w-full max-w-md text-center shadow-2xl border-t border-primary/20">
+<div class="mb-10">
+<div class="w-20 h-20 mx-auto mb-6 bg-primary-container rounded-2xl flex items-center justify-center shadow-lg shadow-primary/20">
+<span class="font-headline font-extrabold text-white text-3xl">HB</span>
+</div>
+<h1 class="font-headline font-extrabold text-4xl text-primary mb-2 tracking-tight">SafePlay Hub</h1>
+<p class="text-on-surface-variant text-sm">המערכת המרכזית לניהול בטיחות חכמה</p>
+</div>
+<div class="space-y-6">
+<div class="text-right">
+<label class="block text-xs font-bold text-on-surface-variant uppercase tracking-widest mb-2 mr-1">סיסמת כניסה</label>
+<input class="w-full bg-white/5 border border-white/10 text-on-surface rounded-xl px-4 py-4 focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all placeholder:text-white/20" id="password-input" placeholder="הכנס סיסמה..." type="password"/>
+<p class="text-error text-xs mt-3 hidden font-medium" id="login-error">סיסמה שגויה, נסה שוב (HBC2026)</p>
+</div>
+<button class="w-full primary-gradient text-white font-bold py-4 rounded-xl shadow-lg glow-button active:scale-[0.98]" onclick="handleLogin()">
+                    כניסה למערכת
+                </button>
+</div>
+</div>
+<footer class="mt-8 text-white/30 text-xs font-medium">SafePlay Core © 2024</footer>
+</section>
+<!-- Main Application UI -->
+<section class="hidden-screen min-h-screen flex flex-col relative z-10" id="main-app">
+<!-- Header -->
+<header class="sticky top-0 z-40 bg-background/80 backdrop-blur-xl border-b border-white/5 px-6 md:px-12 h-20 flex items-center justify-between">
+<div class="flex items-center gap-4">
+<div class="w-10 h-10 bg-primary-container rounded-lg flex items-center justify-center shadow-md">
+<span class="font-bold text-white text-sm">HB</span>
+</div>
+<div class="hidden sm:block">
+<h2 class="font-headline font-bold text-primary tracking-tight">SAFE-CORE HBC</h2>
+<p class="text-[10px] text-on-surface-variant uppercase tracking-widest leading-none">Safety Learning Ecosystem</p>
+</div>
+</div>
+<div class="flex items-center gap-4">
+<div class="relative group cursor-pointer">
+<span class="material-symbols-outlined text-on-surface-variant group-hover:text-primary transition-colors">notifications</span>
+<span class="absolute top-0 right-0 w-2 h-2 bg-primary rounded-full border-2 border-background"></span>
+</div>
+<div class="h-10 w-[1px] bg-white/10 mx-2"></div>
+<div class="flex items-center gap-3">
+<span class="text-sm font-medium hidden md:block">מנהל מערכת</span>
+<div class="w-10 h-10 rounded-full border border-primary/40 p-0.5 overflow-hidden bg-surface-variant">
+<img alt="User" class="w-full h-full object-cover rounded-full" src="https://lh3.googleusercontent.com/aida-public/AB6AXuDkraAphdjGTvGx9VhcdeOCDsGtR_47ihuyn7ejOk-6dU0uztabjRqWmJkm_WKnxbr2DlSSDlXmZNyWP9ZkKnJ0K2vLGBYLBzXbzeqvwfiiS524yv8zeIsFeMt6vrQ8egIjXfrM-ytKD3qae-gx1pxCom39_JsmyemAeMZ2gi69ybL0lUWZCCAl7pDYoFyGTsNBKOm2QWbvrEFYx03wnRoAkm6EDgcu2maA_G1ofvNE-Tf_0ZZi50iTSwuWC1MbiW2hFkK41v0F6Ao"/>
+</div>
+</div>
+</div>
+</header>
+<!-- Content Area -->
+<main class="flex-grow max-w-7xl mx-auto w-full px-6 py-10">
+<!-- Hero -->
+<div class="mb-12">
+<h1 class="font-headline font-extrabold text-3xl md:text-5xl text-on-surface mb-4">מרכז המתודות של SafePlay</h1>
+<p class="text-on-surface-variant text-lg max-w-2xl leading-relaxed">
+                    בחר במתודה המתאימה ביותר לביצוע הדרכת הבטיחות היום. כל המשחקים והמצגות מסונכרנים למערכת בזמן אמת.
+                </p>
+</div>
+<!-- Filter Panel -->
+<div class="glass-card rounded-2xl p-6 mb-10 space-y-6">
+<div class="relative w-full">
+<span class="material-symbols-outlined absolute right-4 top-1/2 -translate-y-1/2 text-primary">search</span>
+<input class="w-full bg-white/5 border border-white/10 text-on-surface rounded-2xl pr-14 pl-4 py-4 focus:ring-2 focus:ring-primary focus:border-transparent outline-none transition-all placeholder:text-white/20" id="search-input" placeholder="חיפוש לפי שם, נושא או מילת מפתח..." type="text"/>
+</div>
+<div class="space-y-4">
+<div>
+<span class="text-[10px] font-extrabold text-primary uppercase tracking-widest block mb-3 opacity-80">סינון לפי נושא הדרכה</span>
+<div class="flex flex-wrap gap-2" id="topic-filters">
+<!-- Filters injected by JS -->
+</div>
+</div>
+</div>
+</div>
+<!-- Gallery Grid -->
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" id="gallery-grid">
+<div class="col-span-full py-24 flex flex-col items-center justify-center opacity-40">
+<div class="animate-spin rounded-full h-10 w-10 border-t-2 border-primary mb-4"></div>
+<p class="font-medium">מתחבר למאגר הנתונים...</p>
+</div>
+</div>
+</main>
+<!-- Navigation Bar -->
+<nav class="sticky bottom-0 bg-background/90 backdrop-blur-2xl border-t border-white/5 h-20 px-6 flex items-center justify-around md:justify-center md:gap-24">
+<div class="flex flex-col items-center gap-1 text-primary cursor-pointer group">
+<span class="material-symbols-outlined">grid_view</span>
+<span class="text-[10px] font-bold uppercase tracking-wider">גלריה</span>
+</div>
+<div class="flex flex-col items-center gap-1 text-on-surface-variant/40 hover:text-on-surface-variant cursor-pointer group">
+<span class="material-symbols-outlined">model_training</span>
+<span class="text-[10px] font-bold uppercase tracking-wider">מודולים</span>
+</div>
+<div class="flex flex-col items-center gap-1 text-on-surface-variant/40 hover:text-on-surface-variant cursor-pointer group">
+<span class="material-symbols-outlined">analytics</span>
+<span class="text-[10px] font-bold uppercase tracking-wider">ניתוח</span>
+</div>
+<div class="flex flex-col items-center gap-1 text-on-surface-variant/40 hover:text-on-surface-variant cursor-pointer group">
+<span class="material-symbols-outlined">settings</span>
+<span class="text-[10px] font-bold uppercase tracking-wider">הגדרות</span>
+</div>
+</nav>
+</section>
+<!-- Details Side Drawer -->
+<div class="fixed inset-0 z-50 pointer-events-none overflow-hidden" id="details-overlay">
+<div class="absolute inset-0 bg-black/60 opacity-0 transition-opacity duration-300 pointer-events-none" id="overlay-bg" onclick="closeDrawer()"></div>
+<div class="absolute right-0 top-0 bottom-0 w-full max-w-lg glass-card border-r-0 border-y-0 border-l border-white/10 drawer-closed pointer-events-auto shadow-2xl flex flex-col" id="details-drawer">
+<!-- Drawer Header -->
+<div class="p-6 flex items-center justify-between border-b border-white/5">
+<div class="flex items-center gap-3">
+<span class="material-symbols-outlined text-primary text-3xl" id="drawer-icon">extension</span>
+<h3 class="font-headline font-bold text-xl" id="drawer-title">כותרת המתודה</h3>
+</div>
+<button class="w-10 h-10 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center transition-colors" onclick="closeDrawer()">
+<span class="material-symbols-outlined text-sm">close</span>
+</button>
+</div>
+<!-- Drawer Body -->
+<div class="flex-grow overflow-y-auto p-6 space-y-8">
+<div>
+<span class="text-[10px] font-extrabold text-secondary uppercase tracking-widest block mb-2">תיאור ומטרה</span>
+<p class="text-on-surface leading-relaxed text-lg" id="drawer-description"></p>
+</div>
+<div class="bg-primary/5 rounded-2xl p-5 border border-primary/10">
+<span class="text-[10px] font-extrabold text-primary uppercase tracking-widest block mb-3">הנחיות הפעלה למדריך</span>
+<p class="text-sm text-on-surface-variant leading-relaxed" id="drawer-instructions"></p>
+</div>
+<div class="flex flex-col items-center py-8 bg-white/5 rounded-3xl border border-white/10">
+<span class="text-[10px] font-extrabold text-on-surface-variant uppercase tracking-widest block mb-4">סריקה להפעלה ב-Mobile</span>
+<div class="bg-white p-4 rounded-2xl shadow-xl shadow-white/5">
+<img alt="QR Code" class="w-48 h-48" id="drawer-qr" src=""/>
+</div>
+<p class="text-[10px] text-white/30 mt-4 italic">הסריקה תוביל ישירות לקישור הפעילות</p>
+</div>
+</div>
+<!-- Drawer Footer -->
+<div class="p-6 border-t border-white/5 bg-background/50 backdrop-blur-md">
+<div class="grid grid-cols-2 gap-4">
+<a class="primary-gradient text-white font-bold py-4 rounded-xl flex items-center justify-center gap-2 glow-button shadow-lg shadow-primary/10" href="#" id="drawer-play-btn" target="_blank">
+<span class="material-symbols-outlined text-xl">play_circle</span>
+<span>הפעלה</span>
+</a>
+<button class="bg-white/5 hover:bg-white/10 text-on-surface font-bold py-4 rounded-xl border border-white/10 flex items-center justify-center gap-2 transition-all">
+<span class="material-symbols-outlined text-xl">file_download</span>
+<span>מצגת</span>
+</button>
+</div>
+</div>
+</div>
+</div>
+<script>
+        const SHEET_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTbgGwia5ewUlxVesWdTdPiFNpUkPceF0RAopQ2TxecoibxFgjPPWf8Ldx3LO6bvOf8kNgDN0ZUENyI/pub?output=csv';
+        
+        let state = {
+            allItems: [],
+            filteredItems: [],
+            filters: {
+                search: '',
+                topic: 'הכל'
+            },
+            topics: ['הכל']
+        };
+
+        const COLUMN_MAP = {
+            'נושא': 'topic',
+            'שם המתודה': 'name',
+            'מטרה': 'goal',
+            'הנחיות הפעלה למדריך': 'instructions',
+            'קישור': 'url'
+        };
+
+        // --- Auth Logic ---
+        function handleLogin() {
+            const pwdInput = document.getElementById('password-input');
+            const errorMsg = document.getElementById('login-error');
+            const val = pwdInput.value.trim().toUpperCase();
+
+            if (val === 'HBC2026') {
+                document.getElementById('login-screen').classList.add('hidden-screen');
+                document.getElementById('main-app').classList.remove('hidden-screen');
+                fetchData();
+            } else {
+                errorMsg.classList.remove('hidden');
+                pwdInput.classList.add('border-error');
+                pwdInput.classList.add('bg-error/5');
+                pwdInput.value = '';
+            }
+        }
+
+        document.getElementById('password-input').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') handleLogin();
+        });
+
+        // --- Data Handling ---
+        async function fetchData() {
+            const grid = document.getElementById('gallery-grid');
+            grid.innerHTML = `
+                <div class="col-span-full py-24 flex flex-col items-center justify-center opacity-40">
+<div class="animate-spin rounded-full h-10 w-10 border-t-2 border-primary mb-4"></div>
+<p class="font-medium">מתחבר למאגר הנתונים...</p>
+</div>
+            `;
+
+            if (window.location.protocol === 'file:') {
+                grid.innerHTML = `
+                    <div class="col-span-full py-20 text-center text-error max-w-lg mx-auto">
+<span class="material-symbols-outlined text-6xl mb-4">warning</span>
+<p class="font-bold text-xl mb-4">שגיאת אבטחה (Local File)</p>
+<p class="text-on-surface-variant leading-relaxed">
+                            דפדפנים חוסמים גישה לנתונים כשפותחים קובץ ישירות מהמחשב. כדי שהחיבור לטבלה יעבוד, יש להעלות את הקובץ לשרת (כמו Netlify) או להריץ אותו דרך שרת מקומי (Local Server).
+                        </p>
+<button class="mt-8 px-6 py-2 bg-white/5 border border-white/10 rounded-xl hover:bg-white/10 transition-colors font-bold text-on-surface" onclick="fetchData()">
+                            נסה שוב
+                        </button>
+</div>
+                `;
+                return;
+            }
+
+            try {
+                const res = await fetch(SHEET_CSV_URL, { cache: "no-store" });
+                const csvText = await res.text();
+                parseData(csvText);
+            } catch (err) {
+                console.error('Error fetching data:', err);
+                grid.innerHTML = `
+                    <div class="col-span-full py-20 text-center text-error">
+<span class="material-symbols-outlined text-6xl mb-4">cloud_off</span>
+<p class="font-bold text-xl">שגיאה בטעינת הנתונים</p>
+<p class="mt-2 text-on-surface-variant">אנא וודא שהגיליון מפורסם כ-CSV ונסה שוב.</p>
+<button class="mt-8 px-6 py-2 bg-white/5 border border-white/10 rounded-xl hover:bg-white/10 transition-colors font-bold text-on-surface" onclick="fetchData()">
+                            נסה שוב
+                        </button>
+</div>
+                `;
+            }
+        }
+
+        function parseData(csv) {
+            const lines = csv.split('\n').filter(l => l.trim());
+            const headers = parseCSVLine(lines[0]);
+            
+            const items = lines.slice(1).map(line => {
+                const values = parseCSVLine(line);
+                const item = {};
+                headers.forEach((header, i) => {
+                    const key = COLUMN_MAP[header] || header;
+                    item[key] = values[i];
+                });
+                return item;
+            });
+
+            state.allItems = items;
+            state.topics = ['הכל', ...new Set(items.map(i => i.topic))].filter(Boolean);
+            
+            renderFilters();
+            applyFilters();
+        }
+
+        function parseCSVLine(line) {
+            const result = [];
+            let current = '';
+            let inQuotes = false;
+            for (let i = 0; i < line.length; i++) {
+                const char = line[i];
+                if (char === '"') {
+                    inQuotes = !inQuotes;
+                } else if (char === ',' && !inQuotes) {
+                    result.push(current.trim());
+                    current = '';
+                } else {
+                    current += char;
+                }
+            }
+            result.push(current.trim());
+            return result;
+        }
+
+        function applyFilters() {
+            const { search, topic } = state.filters;
+            state.filteredItems = state.allItems.filter(item => {
+                const matchesSearch = !search || 
+                    (item.name && item.name.toLowerCase().includes(search.toLowerCase())) ||
+                    (item.goal && item.goal.toLowerCase().includes(search.toLowerCase()));
+                const matchesTopic = topic === 'הכל' || item.topic === topic;
+                return matchesSearch && matchesTopic;
+            });
+            renderGallery();
+        }
+
+        function updateFilter(key, value) {
+            state.filters[key] = value;
+            renderFilters();
+            applyFilters();
+        }
+
+        function renderFilters() {
+            const container = document.getElementById('topic-filters');
+            container.innerHTML = state.topics.map(t => `
+                <button class="px-5 py-2 rounded-full text-xs font-bold transition-all ${state.filters.topic === t ? 'chip-active' : 'chip-inactive'}" onclick="updateFilter('topic', '${t}')">
+                    ${t}
+                </button>
+            `).join('');
+        }
+
+        function renderGallery() {
+            const grid = document.getElementById('gallery-grid');
+            if (state.filteredItems.length === 0) {
+                grid.innerHTML = `
+                    <div class="col-span-full py-32 text-center opacity-40">
+<span class="material-symbols-outlined text-6xl mb-4">search_off</span>
+<p class="font-bold text-xl">לא נמצאו מתודות תואמות</p>
+</div>
+                `;
+                return;
+            }
+
+            grid.innerHTML = state.filteredItems.map((item, idx) => `
+                <div class="glass-card glass-card-hover rounded-3xl overflow-hidden flex flex-col group animate-fade-in" style="animation-delay: ${idx * 30}ms">
+<div class="h-44 relative overflow-hidden bg-surface-variant">
+<img class="w-full h-full object-cover group-hover:scale-110 transition-transform duration-1000 opacity-60" src="https://images.unsplash.com/photo-1581094288338-2314dddb7ecb?auto=format&amp;fit=crop&amp;q=80&amp;w=400&amp;sig=${idx}"/>
+<div class="absolute top-4 left-4">
+<span class="px-3 py-1 rounded-lg bg-black/60 backdrop-blur-md border border-white/10 text-[10px] font-bold text-primary uppercase tracking-widest">
+                                ${item.topic || 'כללי'}
+                            </span>
+</div>
+</div>
+<div class="p-6 flex-grow flex flex-col">
+<h3 class="font-headline font-bold text-xl mb-3 text-on-surface line-clamp-1 group-hover:text-primary transition-colors">${item.name || 'מתודה ללא שם'}</h3>
+<p class="text-on-surface-variant text-sm line-clamp-2 leading-relaxed mb-6">
+                            ${item.goal || 'מתודת הדרכה מקצועית לבטיחות מתקדמת באתרי עבודה ותעשייה.'}
+                        </p>
+<div class="mt-auto pt-4 flex items-center justify-between gap-4">
+<button class="text-primary font-bold text-sm flex items-center gap-1 hover:gap-2 transition-all" onclick="openDrawer(${idx})">
+<span>פרטים</span>
+<span class="material-symbols-outlined text-sm">arrow_back</span>
+</button>
+<a class="flex-grow flex items-center justify-center gap-2 py-2 px-4 rounded-xl bg-primary/10 text-primary hover:bg-primary hover:text-on-primary transition-all font-bold text-sm" href="${item.url || '#'}" target="_blank">
+<span class="material-symbols-outlined text-sm">play_arrow</span>
+<span>הפעלה</span>
+</a>
+</div>
+</div>
+</div>
+            `).join('');
+        }
+
+        // --- Drawer Logic ---
+        function openDrawer(index) {
+            const item = state.filteredItems[index];
+            if (!item) return;
+
+            document.getElementById('drawer-title').textContent = item.name;
+            document.getElementById('drawer-description').textContent = item.goal || 'אין תיאור זמין למתודה זו.';
+            document.getElementById('drawer-instructions').textContent = item.instructions || 'יש לפעול על פי ההנחיות המופיעות במסך ההפעלה.';
+            
+            const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(item.url || 'https://hb-c.co.il')}`;
+            document.getElementById('drawer-qr').src = qrUrl;
+            
+            const playBtn = document.getElementById('drawer-play-btn');
+            playBtn.href = item.url || '#';
+            
+            const overlay = document.getElementById('details-overlay');
+            const drawer = document.getElementById('details-drawer');
+            const bg = document.getElementById('overlay-bg');
+            
+            overlay.classList.remove('pointer-events-none');
+            bg.classList.add('opacity-100');
+            bg.classList.add('pointer-events-auto');
+            drawer.classList.remove('drawer-closed');
+            drawer.classList.add('drawer-open');
+            document.body.style.overflow = 'hidden';
+        }
+
+        function closeDrawer() {
+            const overlay = document.getElementById('details-overlay');
+            const drawer = document.getElementById('details-drawer');
+            const bg = document.getElementById('overlay-bg');
+            
+            drawer.classList.add('drawer-closed');
+            drawer.classList.remove('drawer-open');
+            bg.classList.remove('opacity-100');
+            bg.classList.remove('pointer-events-auto');
+            
+            setTimeout(() => {
+                overlay.classList.add('pointer-events-none');
+                document.body.style.overflow = '';
+            }, 300);
+        }
+
+        // --- Search Event ---
+        document.getElementById('search-input').addEventListener('input', (e) => {
+            state.filters.search = e.target.value;
+            applyFilters();
+        });
+    </script>
+</body></html>
